@@ -1632,7 +1632,10 @@ impl RustCord {
         let mut sui = ui.new_child(UiBuilder::new().max_rect(r.search.with_max_x(tone_button.left() - 12.0)));
         let (resp, _) = search_field(&mut sui, t, search, hint, salt, focus);
         let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-        let sections = self.emoji_sections(search, self.emoji_rules(channel), salt == "react");
+        // FakeNitro's emoji go in messages only: reactions keep Discord's rules.
+        let mut rules = self.emoji_rules(channel);
+        rules.fake &= salt == "expr";
+        let sections = self.emoji_sections(search, rules, salt == "react");
         let (mut picked, mut hovered, mut anim_now) = (None, None, None);
         if sections.is_empty() {
             centred_note(ui, t, r.body, crate::i18n::tr("No emoji match that search."));

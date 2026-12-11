@@ -82,10 +82,21 @@ pub struct EmojiRules {
     pub nitro: bool,
     /// Other servers' emoji are allowed in this channel.
     pub external: bool,
+    /// Rencord's FakeNitro: emoji that need Nitro can be put in a message
+    /// anyway (they're sent as picture links, see `fake_nitro_links`).
+    pub fake: bool,
 }
 
 impl EmojiRules {
     pub fn access(&self, from: Id, animated: bool, managed: bool) -> EmojiAccess {
+        match self.discord_access(from, animated, managed) {
+            EmojiAccess::Locked if self.fake => EmojiAccess::Usable,
+            access => access,
+        }
+    }
+
+    /// What Discord itself allows, FakeNitro or not.
+    pub fn discord_access(&self, from: Id, animated: bool, managed: bool) -> EmojiAccess {
         let own = self.here == Some(from);
         if !own && !self.external {
             EmojiAccess::Hidden
@@ -843,13 +854,16 @@ impl RustCord {
             Some(c) => self.store.channel_perms(c).map_or(true, |p| p & discord::model::permissions::USE_EXTERNAL_EMOJIS != 0),
             None => true,
         };
-        EmojiRules { here, nitro: self.has_nitro(), external }
+        let fake = self.rencord.enabled(rencord::plugins::fake_nitro::FAKE_NITRO_ID).is_some();
+        EmojiRules { here, nitro: self.has_nitro(), external, fake }
     }
 
-    /// Whether the server emoji `id` can be used in `channel`. An emoji not
-    /// found in any server you're in can't be.
-    pub fn custom_emoji_access(&self, id: Id, channel: Option<Id>) -> EmojiAccess {
-        let rules = self.emoji_rules(channel);
+    /// Whether the server emoji `id` can be used in `channel` (`in_message`:
+    /// in a message, where FakeNitro may send it). An emoji not found in any
+    /// server you're in can't be.
+    pub fn custom_emoji_access(&self, id: Id, channel: Option<Id>, in_message: bool) -> EmojiAccess {
+        let mut rules = self.emoji_rules(channel);
+        rules.fake &= in_message;
         self.store
             .guilds
             .iter()
@@ -873,7 +887,8 @@ impl RustCord {
         // (The pickers don't offer these; a Nitro-locked emoji would reach
         // Discord as plain ":name:" text.)
         if let PickedEmoji::Custom { id, .. } = &picked {
-            if self.custom_emoji_access(*id, picker.target.channel(self.compose.poll.as_ref())) != EmojiAccess::Usable {
+            let in_message = matches!(picker.target, PickerTarget::Insert { .. });
+            if self.custom_emoji_access(*id, picker.target.channel(self.compose.poll.as_ref()), in_message) != EmojiAccess::Usable {
                 return;
             }
         }
@@ -1040,6 +1055,24 @@ impl RustCord {
         }
         out.push_str(rest);
         out
+    }
+
+    /// Rencord's FakeNitro: the server emoji in `text` Discord wouldn't let
+    /// you send in `channel` become links to their pictures. Unchanged when
+    /// the plugin is off.
+    pub fn fake_nitro_links(&self, text: &str, channel: Id) -> String {
+        let Some(plugin) = self.rencord.enabled(rencord::plugins::fake_nitro::FAKE_NITRO_ID) else { return text.to_string() };
+        let size = plugin.settings.text("emojiSize").parse().unwrap_or(48);
+        let hyperlink = plugin.settings.bool("hyperlink");
+        let rules = self.emoji_rules(Some(channel));
+        let locked = |id: u64, _animated: bool| {
+            self.store
+                .guilds
+                .iter()
+                .find_map(|(gid, g)| g.guild.emojis.iter().find(|e| e.id == Some(Id(id))).map(|e| rules.discord_access(*gid, e.animated, e.managed)))
+                .is_none_or(|access| access != EmojiAccess::Usable)
+        };
+        rencord::plugins::fake_nitro::emoji_links(text, size, hyperlink, locked)
     }
 
     // ---- uploads ----------------------------------------------------------

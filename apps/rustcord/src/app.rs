@@ -3220,6 +3220,7 @@ impl RustCord {
         let nonce = Id(Id::from_timestamp_ms(now_ms()).0 | n);
         let guild_id = self.store.channels.get(&channel).and_then(|c| c.guild_id);
         let content = self.expand_shortcodes(&content, channel);
+        let content = self.fake_nitro_links(&content, channel);
         let content = self.resolve_mentions(&content, channel);
 
         let reply = self.reply.take().filter(|r| r.channel == channel);
@@ -3334,6 +3335,7 @@ impl RustCord {
             }
             return;
         }
+        e.text = self.fake_nitro_links(&e.text, e.channel);
         if !self.rencord.before_edit(e.channel, &mut e.text) {
             self.toast(crate::i18n::tr("A Rencord plugin blocked this edit."), false);
             return;
