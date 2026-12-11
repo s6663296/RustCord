@@ -1039,6 +1039,8 @@ impl RustCord {
     pub fn share_picker_ui(&mut self, ctx: &egui::Context) {
         let t = self.theme.clone();
         let (premium, tier) = (self.premium_type(), self.voice_guild_tier());
+        let unlocked = self.rencord.enabled(rencord::plugins::stream_quality_unlock::STREAM_QUALITY_UNLOCK_ID).is_some();
+        let may = |height: u32, fps: u32| unlocked || stream_quality_allowed(premium, tier, height, fps);
         let mut locked = None;
         let Some(pk) = self.share_picker.as_mut() else { return };
         while let Ok(msg) = pk.rx.try_recv() {
@@ -1174,7 +1176,7 @@ impl RustCord {
                         ui.label(RichText::new(crate::i18n::tr("RESOLUTION")).size(11.5).strong().color(t.header_secondary));
                         ui.add_space(6.0);
                         for (h, label) in [(720u32, "720p"), (1080, "1080p"), (1440, "1440p"), (0, "Source")] {
-                            let allowed = stream_quality_allowed(premium, tier, h, pk.quality.fps);
+                            let allowed = may(h, pk.quality.fps);
                             if chip(ui, crate::i18n::tr(label), pk.quality.max_height == h, allowed) {
                                 if allowed {
                                     pk.quality.max_height = h;
@@ -1187,7 +1189,7 @@ impl RustCord {
                         ui.label(RichText::new(crate::i18n::tr("FRAME RATE")).size(11.5).strong().color(t.header_secondary));
                         ui.add_space(6.0);
                         for fps in [15u32, 30, 60] {
-                            let allowed = stream_quality_allowed(premium, tier, pk.quality.max_height, fps);
+                            let allowed = may(pk.quality.max_height, fps);
                             if chip(ui, &format!("{fps} FPS"), pk.quality.fps == fps, allowed) {
                                 if allowed {
                                     pk.quality.fps = fps;

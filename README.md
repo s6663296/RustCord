@@ -375,6 +375,7 @@ native hooks at the same points instead, and popular plugins are ported to them 
 | NoBlockedMessages | NoBlockedMessages | Messages from people you've blocked (and, if you like, ignored) aren't shown, and don't count as missed. |
 | BetterNsfwTag | (none) | An NSFW badge after the name of age-restricted channels. |
 | GameActivityToggle | GameActivityToggle | A button beside Mute and Deafen that turns "Share my activity" on and off. |
+| StreamQualityUnlock | (none) | Go Live offers every resolution and 60 FPS without Nitro or server boosts. Discord may still hold such a stream to a low bitrate. Off unless you switch it on. |
 
 Plugins are switched on and configured in **⚙ → Rencord Plugins**. A plugin that crashes is
 turned off instead of taking RustCord down.

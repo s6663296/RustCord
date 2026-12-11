@@ -16,6 +16,7 @@ mod reverse_image_search;
 mod send_timestamps;
 mod silent_message_toggle;
 mod silent_typing;
+pub mod stream_quality_unlock;
 mod text_replace;
 mod translate;
 pub mod ui_plugins;
@@ -36,6 +37,7 @@ pub use reverse_image_search::ReverseImageSearch;
 pub use send_timestamps::SendTimestamps;
 pub use silent_message_toggle::SilentMessageToggle;
 pub use silent_typing::SilentTyping;
+pub use stream_quality_unlock::StreamQualityUnlock;
 pub use text_replace::TextReplace;
 pub use translate::Translate;
 pub use ui_plugins::{CallTimer, ReadAllNotificationsButton, ShowMeYourName, TypingIndicator};
@@ -67,5 +69,6 @@ pub fn builtin() -> Vec<Box<dyn Plugin>> {
         Box::new(NoBlockedMessages),
         Box::new(BetterNsfwTag),
         Box::new(GameActivityToggle),
+        Box::new(StreamQualityUnlock),
     ]
 }
