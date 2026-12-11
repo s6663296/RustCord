@@ -742,6 +742,15 @@ impl State {
 
         let pressed = *state == winit::event::ElementState::Pressed;
 
+        // RustCord: a key the input method is handling (Windows' VK_PROCESSKEY:
+        // Enter that picks a Chinese or Japanese candidate, Space, the letters
+        // being composed) isn't a key press for the app. Its text arrives as
+        // `Ime::Commit`. Without this, the physical-key fallback below turned
+        // the Enter that confirms a candidate into Enter, which sent the message.
+        if ime_has_key(logical_key) {
+            return;
+        }
+
         let physical_key = if let winit::keyboard::PhysicalKey::Code(keycode) = *physical_key {
             key_from_key_code(keycode)
         } else {
@@ -1065,6 +1074,11 @@ fn translate_mouse_button(button: winit::event::MouseButton) -> Option<egui::Poi
         winit::event::MouseButton::Forward => Some(egui::PointerButton::Extra2),
         winit::event::MouseButton::Other(_) => None,
     }
+}
+
+/// Whether the input method has this key (it's composing text with it).
+fn ime_has_key(key: &winit::keyboard::Key) -> bool {
+    matches!(key, winit::keyboard::Key::Named(winit::keyboard::NamedKey::Process))
 }
 
 fn key_from_winit_key(key: &winit::keyboard::Key) -> Option<egui::Key> {
@@ -1904,4 +1918,16 @@ mod profiling_scopes {
         };
     }
     pub(crate) use profile_scope;
+}
+
+#[cfg(test)]
+mod rustcord_tests {
+    use winit::keyboard::{Key, NamedKey};
+
+    #[test]
+    fn keys_the_input_method_has_are_not_key_presses() {
+        assert!(super::ime_has_key(&Key::Named(NamedKey::Process)));
+        assert!(!super::ime_has_key(&Key::Named(NamedKey::Enter)));
+        assert!(!super::ime_has_key(&Key::Character("a".into())));
+    }
 }
