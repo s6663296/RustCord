@@ -638,8 +638,13 @@ impl RustCord {
                 upload(ctx, &mut w.frame, &format!("go-live-watch-{}", w.streamer), &f);
             }
         }
+        let show_preview = self.voice_ui.prefs.show_stream_preview;
         if let Some(g) = self.go_live.as_mut() {
-            if let Some(f) = g.handle.as_ref().and_then(|h| h.preview()).filter(|f| f.seq != g.preview_seq) {
+            if !show_preview {
+                // Not asking for previews stops them being made; the texture goes too.
+                g.preview = None;
+                g.preview_seq = 0;
+            } else if let Some(f) = g.handle.as_ref().and_then(|h| h.preview()).filter(|f| f.seq != g.preview_seq) {
                 g.preview_seq = f.seq;
                 upload(ctx, &mut g.preview, "go-live-preview", &f);
             }

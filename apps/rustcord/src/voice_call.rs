@@ -200,6 +200,9 @@ pub struct VoicePrefs {
     pub local_mutes: HashSet<u64>,
     /// Call view "Show Non-Video Participants".
     pub show_non_video: bool,
+    /// Your own Go Live on your tile, as smooth and sharp as the stream. Off, no preview
+    /// frames are made at all.
+    pub show_stream_preview: bool,
     /// Soundboard Volume (0–100 %): how loud sounds play for you.
     pub soundboard_volume: f32,
     /// How often you played each sound (the picker's "Frequently Used").
@@ -239,6 +242,7 @@ impl Default for VoicePrefs {
             stream_volumes: Default::default(),
             local_mutes: Default::default(),
             show_non_video: true,
+            show_stream_preview: true,
             soundboard_volume: 100.0,
             sound_uses: Default::default(),
             push_to_talk: false,

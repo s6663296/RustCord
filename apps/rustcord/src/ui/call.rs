@@ -378,6 +378,8 @@ impl RustCord {
         let mut clicked: Option<(usize, egui::Pos2)> = None;
         let mut menu: Option<(Id, egui::Pos2)> = None;
         let mut grid_bottom = area.bottom() - below;
+        let show_preview = self.voice_ui.prefs.show_stream_preview;
+        let mut flip_preview = false;
         if size.x >= MIN_TILE_W {
             let rows = n.div_ceil(cols);
             let total_h = rows as f32 * size.y + (rows - 1) as f32 * TILE_GAP;
@@ -389,6 +391,7 @@ impl RustCord {
                 let row_w = in_row as f32 * size.x + (in_row - 1) as f32 * TILE_GAP;
                 let min = pos2(grid.center().x - row_w / 2.0 + col as f32 * (size.x + TILE_GAP), top + row as f32 * (size.y + TILE_GAP));
                 let resp = paint_tile(ui, t, Rect::from_min_size(min, size), tile);
+                flip_preview |= preview_switch(ui, Rect::from_min_size(min, size), tile, show_preview);
                 if resp.clicked() {
                     clicked = Some((i, resp.interact_pointer_pos().unwrap_or(min)));
                 }
@@ -409,6 +412,7 @@ impl RustCord {
                 for (i, tile) in tiles.iter().enumerate() {
                     let min = pos2(left + (i % cols) as f32 * (size.x + TILE_GAP), space.top() + (i / cols) as f32 * (size.y + TILE_GAP));
                     let resp = paint_tile(ui, t, Rect::from_min_size(min, size), tile);
+                    flip_preview |= preview_switch(ui, Rect::from_min_size(min, size), tile, show_preview);
                     if resp.clicked() {
                         clicked = Some((i, resp.interact_pointer_pos().unwrap_or(min)));
                     }
@@ -417,6 +421,10 @@ impl RustCord {
                     }
                 }
             });
+        }
+        if flip_preview {
+            self.voice_ui.prefs.show_stream_preview = !show_preview;
+            self.voice_ui.changed();
         }
         if let Some((uid, at)) = menu {
             self.toggle_voice_menu(super::voice_menu::VoiceMenuKind::User(uid, channel), Rect::from_min_size(at, vec2(1.0, 1.0)));
@@ -700,6 +708,20 @@ fn square_button(ui: &mut Ui, rect: Rect, id: egui::Id, fill: Color32, hover: Co
     ui.painter().rect_filled(rect, 8.0, if resp.hovered() { hover } else { fill });
     ui.painter().text(rect.center(), Align2::CENTER_CENTER, glyph, icon_font(20.0), color);
     resp.on_hover_text(tip)
+}
+
+/// The switch in the top-right corner of your own tile while you're live:
+/// your preview on or off. Returns true when clicked.
+fn preview_switch(ui: &mut Ui, rect: Rect, tile: &Tile, on: bool) -> bool {
+    if !(tile.me && tile.streaming) {
+        return false;
+    }
+    let b = Rect::from_min_size(pos2(rect.right() - 40.0, rect.top() + 10.0), vec2(30.0, 30.0));
+    let resp = ui.interact(b, egui::Id::new("own_stream_preview_switch"), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
+    let p = ui.painter_at(rect);
+    p.rect_filled(b, 8.0, Color32::from_black_alpha(if resp.hovered() { 225 } else { 160 }));
+    p.text(b.center(), Align2::CENTER_CENTER, if on { icon::EYE_SLASH } else { icon::TV }, icon_font(16.0), Color32::WHITE);
+    resp.on_hover_text(crate::i18n::tr(if on { "Hide Preview" } else { "Show Preview" })).clicked()
 }
 
 /// One participant: colour or banner, avatar (green ring while talking),

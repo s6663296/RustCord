@@ -857,8 +857,9 @@ impl StreamHandle {
         self.inner.stopper.stop();
         self.inner.stop_worker();
     }
-    /// The latest captured frame, downscaled to at most 1280 wide (cheap: a shared picture).
-    /// Previews are rendered only while this is being read, at most 15 per second.
+    /// The latest captured frame at the stream's size (cheap: a shared picture). Previews
+    /// are rendered only while this is being read, at the stream's frame rate: not
+    /// calling it costs nothing.
     pub fn preview(&self) -> Option<VideoFrame> {
         self.inner.preview_wanted.store(true, Ordering::Release);
         self.inner.preview.latest()

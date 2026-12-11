@@ -48,7 +48,7 @@ pub(crate) const PREVIEW_WIDTH: usize = 1280;
 /// one (PLI); the periodic ones only bound recovery if such a request gets lost. Each IDR
 /// costs many predicted frames' worth of bits, so they are kept rare (Serein used 2 s).
 pub(crate) const KEYFRAME_SECONDS: u32 = 5;
-/// The preview refreshes at most this often, and only while the application reads it.
+/// A camera's preview refreshes at most this often, and only while the application reads it.
 const PREVIEW_INTERVAL: std::time::Duration = std::time::Duration::from_millis(66);
 /// Longest system-audio chunk accepted from the OS: 100 ms of 48 kHz stereo.
 pub(crate) const MAX_AUDIO_SAMPLES: usize = 4800 * 2;
@@ -294,7 +294,8 @@ pub(crate) struct Worker {
 
 impl Worker {
     /// Start capturing. Previews go to `preview` (whose wake tells the application), one
-    /// each time `preview_wanted` is set, at most every 66 ms.
+    /// each time `preview_wanted` is set: a screen's at the stream's size and frame rate,
+    /// a camera's at most 1280 wide and every 66 ms.
     pub fn start(
         settings: Settings,
         preview: VideoSink,
@@ -468,6 +469,7 @@ fn encode_loop(
     let mut latest_frame: Option<RawFrame> = None;
     let mut publisher = Publisher::new(preview.clone());
     let mut last_preview: Option<Instant> = None;
+    let (preview_every, preview_width) = preview_pace(&settings);
 
     while !stop.load(Ordering::Acquire) && !send.is_closed() {
         if capture_stop.load(Ordering::Acquire) {
@@ -500,12 +502,14 @@ fn encode_loop(
         let now = Instant::now();
         if let Some(frame) = &frame {
             first_frame_deadline = None;
-            if last_preview.is_none_or(|at| now.duration_since(at) >= PREVIEW_INTERVAL)
-                && preview_wanted.swap(false, Ordering::AcqRel)
+            // A little tolerance, so capture timing jitter doesn't skip every other frame.
+            if last_preview.is_none_or(|at| {
+                now.duration_since(at) + Duration::from_millis(2) >= preview_every
+            }) && preview_wanted.swap(false, Ordering::AcqRel)
             {
                 last_preview = Some(now);
                 let (width, height) =
-                    preview_size(frame.width as usize, frame.height as usize, PREVIEW_WIDTH);
+                    preview_size(frame.width as usize, frame.height as usize, preview_width);
                 let mut result = Ok(());
                 publisher.publish(width, height, |out| {
                     result = downscale_bgra(frame, width, height, out);
@@ -925,6 +929,16 @@ fn validate_frame(frame: &RawFrame) -> Result<(usize, usize), &'static str> {
     Ok((row_bytes, required))
 }
 
+/// How often a preview is made and how wide it may be: a shared screen's looks like the
+/// stream (its frame rate, its encoded width), a camera's stays at 15 per second and 1280.
+pub(crate) fn preview_pace(settings: &Settings) -> (std::time::Duration, usize) {
+    if matches!(settings.source, SourceId::Camera(_)) {
+        return (PREVIEW_INTERVAL, PREVIEW_WIDTH);
+    }
+    let every = std::time::Duration::from_secs_f64(1.0 / f64::from(settings.fps.max(1)));
+    (every, settings.width as usize)
+}
+
 /// A preview size at most `max_width` wide with the source's aspect ratio.
 pub(crate) fn preview_size(width: usize, height: usize, max_width: usize) -> (usize, usize) {
     let max_width = max_width.max(1);
@@ -983,6 +997,17 @@ mod tests {
 
     fn quality(max_height: u32, fps: u32) -> crate::StreamQuality {
         crate::StreamQuality { max_height, fps }
+    }
+
+    #[test]
+    fn a_screen_preview_looks_like_the_stream_and_a_cameras_stays_light() {
+        let screen = Settings::new(SourceId::Display(7), (2560, 1440), quality(1080, 60), false).unwrap();
+        let (every, width) = preview_pace(&screen);
+        assert_eq!(width, 1920);
+        assert_eq!(preview_size(2560, 1440, width), (1920, 1080));
+        assert!((every.as_secs_f64() - 1.0 / 60.0).abs() < 1e-6);
+        let camera = Settings::new(SourceId::Camera(3), (1920, 1080), quality(1080, 30), false).unwrap();
+        assert_eq!(preview_pace(&camera), (PREVIEW_INTERVAL, PREVIEW_WIDTH));
     }
 
     #[test]
