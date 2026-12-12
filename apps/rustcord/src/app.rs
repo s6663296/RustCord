@@ -1576,7 +1576,7 @@ impl RustCord {
                 self.toast(crate::i18n::trf("Message failed to send: {error}", &[("error", &error)]), true);
             }
             Event::Error(e) => self.toast(e, true),
-            Event::Bytes { url, result } if self.soundboard.pending.contains_key(&url) => {
+            Event::Bytes { url, result } if self.waiting_for_sound(&url) => {
                 self.soundboard_bytes(&url, result.as_ref().ok().cloned());
                 if let Ok(bytes) = result {
                     self.audio.remember(url, bytes);

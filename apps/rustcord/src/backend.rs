@@ -127,6 +127,7 @@ pub enum Command {
     VoiceConnect { gen: u64, user: Id, session_id: String, token: String, endpoint: String, server: Id, channel: Id },
     /// End the call (the op 4 to leave is sent separately).
     VoiceDisconnect,
+    VoiceClip { gen: u64, samples: Vec<f32> },
     /// Mute / deafen changed: applied to the running call and sent as one voice state.
     VoiceSelfState { mute: bool, deaf: bool },
     /// Look at what your Spotify is playing and put it in (or take it out of) your
@@ -742,6 +743,7 @@ async fn run(mut rx: UnboundedReceiver<Command>, base: Emitter) {
     let mut gateway: Option<UnboundedSender<GatewayCommand>> = None;
     let mut registry: Option<JoinHandle<()>> = None;
     // The voice call, and where you are (to resend op 4 on mute / deafen).
+    let mut call_gen = 0;
     let mut call: Option<voice::VoiceHandle> = None;
     let mut voice_where: Option<(Option<Id>, Id, bool, bool)> = None;
     // Your camera is on in the call (voice states say so: `self_video`).
@@ -1101,6 +1103,7 @@ async fn run(mut rx: UnboundedReceiver<Command>, base: Emitter) {
                 }
             }
             Command::VoiceConnect { gen, user, session_id, token, endpoint, server, channel } => {
+                call_gen = gen;
                 let cfg = voice::VoiceConfig { user_id: user.0, session_id, token, endpoint, server_id: server.0, channel_id: channel.0 };
                 let em2 = em.clone();
                 let on_event = move |e| em2.emit(Event::Voice(gen, e));
@@ -1386,6 +1389,11 @@ async fn run(mut rx: UnboundedReceiver<Command>, base: Emitter) {
                     }
                 }
                 em.emit(Event::Camera(result));
+            }
+            Command::VoiceClip { gen, samples } => {
+                if let Some(c) = call.as_ref().filter(|_| gen == call_gen) {
+                    c.play_sound_clip(samples);
+                }
             }
             Command::VoiceSelfState { mute, deaf } => {
                 // The device gates first (what you hear and send changes at once), then one

@@ -7,6 +7,22 @@ use std::io::Cursor;
 use std::sync::Arc;
 use std::time::Duration;
 
+/// Mono samples for the call encoder. Leave listener volume out of the send path.
+pub fn sound_clip(bytes: Arc<[u8]>, volume: f32) -> Option<Vec<f32>> {
+    const LIMIT: usize = 48_000 * 6;
+    let mut samples: Vec<f32> = if let Some((channels, pcm)) = voice::decode_ogg_opus(&bytes) {
+        pcm.chunks_exact(channels as usize).take(LIMIT)
+            .map(|pair| pair.iter().sum::<f32>() / channels as f32).collect()
+    } else {
+        rodio::source::UniformSourceIterator::new(decode(bytes).ok()?, std::num::NonZero::new(1)?, std::num::NonZero::new(48_000)?)
+            .take(LIMIT).collect()
+    };
+    for sample in &mut samples {
+        *sample *= volume.clamp(0.0, 1.0);
+    }
+    (!samples.is_empty()).then_some(samples)
+}
+
 pub fn is_audio(filename: &str, content_type: Option<&str>) -> bool {
     if content_type.is_some_and(|c| c.starts_with("audio/")) {
         return true;
@@ -459,6 +475,18 @@ pub fn fmt_time(d: Duration) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sound_clip_decodes_pcm_and_applies_volume() {
+        let mut wav = b"RIFF\x24\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0\x77\x01\0\x02\0\x10\0data".to_vec();
+        wav[4..8].copy_from_slice(&196u32.to_le_bytes());
+        wav.extend_from_slice(&160u32.to_le_bytes());
+        wav.extend([0, 64].repeat(80));
+        let samples = sound_clip(wav.into(), 0.5).unwrap();
+        assert_eq!(samples.len(), 80);
+        assert!((samples[10] - 0.25).abs() < 0.001);
+        assert!(sound_clip(Arc::from([]), 1.0).is_none());
+    }
 
     #[test]
     fn every_sound_is_one_of_discords_files() {

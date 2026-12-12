@@ -1,4 +1,4 @@
-//! FakeNitro's emoji half (Vencord's FakeNitro): server emoji that need
+//! FakeNitro's emoji and voice soundboard settings (Vencord's FakeNitro): server emoji that need
 //! Nitro can be picked in the message box anyway, and go out as a link to
 //! the emoji's picture, which Discord shows as an image. Reactions can't be
 //! faked like that, so they keep Discord's rules. RustCord does the work
@@ -15,7 +15,7 @@ impl Plugin for FakeNitro {
         PluginMeta {
             id: FAKE_NITRO_ID,
             name: FAKE_NITRO_ID,
-            description: "Use any server's emoji, animated ones too, without Nitro: in your messages they're sent as a link to the emoji's picture, as Vencord's FakeNitro does. Reactions still need Nitro.",
+            description: "Send emoji as image links and play other servers' sounds through your voice without Nitro. Reactions still need Nitro.",
             authors: &["RustCord"],
             vencord_equivalent: None,
             default_enabled: false,
@@ -24,6 +24,7 @@ impl Plugin for FakeNitro {
 
     fn settings(&self) -> Vec<SettingDef> {
         vec![
+            SettingDef::bool("soundboard", "Cross-server soundboard", "Play other servers' sounds through your voice while unmuted.", true),
             SettingDef::select("emojiSize", "Emoji size", "How big the picture is that others see.", "48", &[("32", "32 px"), ("48", "48 px"), ("64", "64 px"), ("96", "96 px"), ("128", "128 px")]),
             SettingDef::bool("hyperlink", "Name instead of the link", "Show the emoji's name instead of the whole link in your message.", true),
         ]

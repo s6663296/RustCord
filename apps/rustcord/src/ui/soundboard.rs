@@ -31,6 +31,40 @@ pub struct Sound {
     pub available: bool,
 }
 
+#[derive(Debug, PartialEq)]
+enum Route {
+    Native,
+    Voice,
+    Disabled,
+}
+
+fn sound_route(sound: &Sound, guild: Option<Id>, nitro: bool, fake: bool) -> Route {
+    if !sound.available {
+        Route::Disabled
+    } else if sound.guild.is_none() || sound.guild == guild || nitro {
+        Route::Native
+    } else if fake {
+        Route::Voice
+    } else {
+        Route::Disabled
+    }
+}
+
+#[test]
+fn sound_clip_only_for_available_external_sounds_without_nitro() {
+    let mut sound = Sound::parse(&serde_json::json!({"sound_id": "7"}), None).unwrap();
+    let here = Some(Id(1));
+    assert_eq!(sound_route(&sound, here, false, true), Route::Native);
+    sound.guild = here;
+    assert_eq!(sound_route(&sound, here, false, true), Route::Native);
+    sound.guild = Some(Id(2));
+    assert_eq!(sound_route(&sound, here, false, false), Route::Disabled);
+    assert_eq!(sound_route(&sound, here, false, true), Route::Voice);
+    assert_eq!(sound_route(&sound, here, true, true), Route::Native);
+    sound.available = false;
+    assert_eq!(sound_route(&sound, here, true, true), Route::Disabled);
+}
+
 impl Sound {
     fn parse(v: &Value, guild: Option<Id>) -> Option<Sound> {
         Some(Sound {
@@ -59,6 +93,8 @@ pub struct Soundboard {
     pub requested: bool,
     /// Downloads to play when they land: URL → volume.
     pub pending: HashMap<String, f32>,
+    /// Latest requested voice clip, tied to one call generation and channel.
+    pub(crate) pending_clip: Option<(u64, Id, Sound)>,
     /// The last sound you sent, so its echo from the gateway doesn't play twice.
     last_sent: Option<(Id, Instant)>,
     volume_open: bool,
@@ -139,7 +175,7 @@ impl RustCord {
 
     /// Play a sound locally at Discord's volume × the soundboard and output volumes.
     pub fn play_sound(&mut self, id: Id, volume: f32) {
-        let gain = volume.clamp(0.0, 1.0) * self.voice_ui.prefs.soundboard_volume / 100.0 * self.voice_ui.prefs.output_volume / 100.0;
+        let gain = self.sound_gain(volume);
         let url = Sound::url(id);
         match self.audio.cache.get(&url).cloned() {
             Some(bytes) => self.audio.play_effect(bytes, gain),
@@ -150,15 +186,70 @@ impl RustCord {
         }
     }
 
-    /// A download finished: true if it was a sound waiting to play.
-    pub fn soundboard_bytes(&mut self, url: &str, bytes: Option<std::sync::Arc<[u8]>>) -> bool {
-        let Some(gain) = self.soundboard.pending.remove(url) else { return false };
+    fn sound_gain(&self, volume: f32) -> f32 {
+        volume.clamp(0.0, 1.0) * self.voice_ui.prefs.soundboard_volume / 100.0 * self.voice_ui.prefs.output_volume / 100.0
+    }
+
+    fn fake_soundboard(&self) -> bool {
+        self.rencord.enabled(rencord::plugins::fake_nitro::FAKE_NITRO_ID)
+            .is_some_and(|plugin| plugin.settings.bool("soundboard"))
+    }
+
+    fn has_soundboard_nitro(&self) -> bool {
+        self.store.me.as_ref().and_then(|m| m.premium_type).is_some_and(|p| p > 0)
+    }
+
+    pub fn waiting_for_sound(&self, url: &str) -> bool {
+        self.soundboard.pending.contains_key(url)
+            || self.soundboard.pending_clip.as_ref().is_some_and(|(_, _, s)| Sound::url(s.id) == url)
+    }
+
+    /// A preview and an outgoing clip can share the same download.
+    pub fn soundboard_bytes(&mut self, url: &str, bytes: Option<std::sync::Arc<[u8]>>) {
+        if self.soundboard.pending_clip.as_ref().is_some_and(|(_, _, s)| Sound::url(s.id) == url) {
+            if let Some((gen, channel, sound)) = self.soundboard.pending_clip.take() {
+                if self.voice.as_ref().is_some_and(|v| v.connected && v.gen == gen && v.channel == channel)
+                    && self.fake_soundboard() && sound.guild.and_then(|g| self.soundboard.guild_sounds.get(&g))
+                        .is_some_and(|list| list.iter().any(|s| s.id == sound.id && s.available)) {
+                    self.send_voice_clip(&sound, bytes.clone());
+                }
+            }
+        }
+        let Some(gain) = self.soundboard.pending.remove(url) else { return };
         if let Some(b) = bytes {
             self.audio.play_effect(b, gain);
         } else {
             log::warn!("soundboard: couldn't download {}", crate::net_images::log_url(url));
         }
-        true
+    }
+
+    fn send_voice_clip(&mut self, sound: &Sound, bytes: Option<std::sync::Arc<[u8]>>) {
+        let Some(v) = self.voice.as_ref().filter(|v| v.connected) else { return };
+        if self.self_mute || self.self_deaf || self.store.me_id().is_some_and(|me| self.store.voice_flags_in(v.channel, me).server_muted)
+            || !voice::clip_input_open() {
+            self.toast(crate::i18n::tr("Unmute and hold push-to-talk if enabled."), true);
+            return;
+        }
+        // Speak, Use Soundboard and Use External Sounds.
+        const REQUIRED: u64 = (1 << 21) | (1 << 42) | (1 << 45);
+        if v.guild.is_some() && !self.store.channels.get(&v.channel).and_then(|ch| self.store.channel_perms(ch))
+            .is_some_and(|p| p & REQUIRED == REQUIRED) {
+            self.toast(crate::i18n::tr("External sounds are unavailable in this channel."), true);
+            return;
+        }
+        let Some((bytes, samples)) = bytes.and_then(|b| crate::audio::sound_clip(b.clone(), sound.volume).map(|pcm| (b, pcm))) else {
+            self.toast(crate::i18n::tr("Couldn't load this sound."), true);
+            return;
+        };
+        self.backend.send(crate::backend::Command::VoiceClip { gen: v.gen, samples });
+        let gain = self.sound_gain(sound.volume);
+        self.audio.play_effect(bytes, gain);
+        self.record_sound_use(sound);
+    }
+
+    fn record_sound_use(&mut self, sound: &Sound) {
+        *self.voice_ui.prefs.sound_uses.entry(sound.id.0).or_default() += 1;
+        self.voice_ui.changed();
     }
 
     /// Play `sound` for everyone in the call.
@@ -171,6 +262,25 @@ impl RustCord {
             self.toast(crate::i18n::tr("You can't use the soundboard while deafened."), true);
             return;
         }
+        let route = sound_route(sound, v.guild, self.has_soundboard_nitro(), self.fake_soundboard());
+        if route == Route::Disabled {
+            return;
+        }
+        self.soundboard.pending_clip = None;
+        if route == Route::Voice {
+            if self.self_mute || !voice::clip_input_open() {
+                self.toast(crate::i18n::tr("Unmute and hold push-to-talk if enabled."), true);
+                return;
+            }
+            let url = Sound::url(sound.id);
+            if let Some(bytes) = self.audio.cache.get(&url).cloned() {
+                self.send_voice_clip(sound, Some(bytes));
+            } else {
+                self.soundboard.pending_clip = Some((v.gen, v.channel, sound.clone()));
+                self.backend.send(crate::backend::Command::FetchBytes(url));
+            }
+            return;
+        }
         let mut body = serde_json::json!({ "sound_id": sound.id.to_string() });
         if let Some(g) = sound.guild {
             body["source_guild_id"] = Value::String(g.to_string());
@@ -178,8 +288,7 @@ impl RustCord {
         let channel = v.channel;
         self.api("soundboard-send", reqwest::Method::POST, format!("/channels/{channel}/send-soundboard-sound"), Some(body));
         self.soundboard.last_sent = Some((sound.id, Instant::now()));
-        *self.voice_ui.prefs.sound_uses.entry(sound.id.0).or_default() += 1;
-        self.voice_ui.changed();
+        self.record_sound_use(sound);
         self.play_sound(sound.id, sound.volume);
     }
 
@@ -200,7 +309,8 @@ impl RustCord {
             _ => Vec::new(),
         };
         let call_guild = self.voice.as_ref().and_then(|v| v.guild);
-        let nitro = self.store.me.as_ref().and_then(|m| m.premium_type).is_some_and(|p| p > 0);
+        let (nitro, fake) = (self.has_soundboard_nitro(), self.fake_soundboard());
+        let external = nitro || fake;
         // Sections: the call's server first, then the rest by name.
         let mut guilds: Vec<(Id, String, Option<String>)> = self
             .soundboard
@@ -212,7 +322,7 @@ impl RustCord {
         guilds.sort_by(|a, b| (Some(a.0) != call_guild).cmp(&(Some(b.0) != call_guild)).then_with(|| a.1.to_lowercase().cmp(&b.1.to_lowercase())));
         let query = self.soundboard.search.trim().to_lowercase();
         let matches = |s: &Sound| query.is_empty() || s.name.to_lowercase().contains(&query);
-        let usable = |s: &Sound| s.available && (s.guild.is_none() || s.guild == call_guild || nitro);
+        let usable = |s: &Sound| sound_route(s, call_guild, nitro, fake) != Route::Disabled;
         let mut all: HashMap<Id, Sound> = HashMap::new();
         for s in self.soundboard.guild_sounds.values().flatten().chain(defaults.iter()) {
             all.insert(s.id, s.clone());
@@ -366,13 +476,13 @@ impl RustCord {
                         for (g, name, icon_url) in here {
                             section(ui, name, icon_url.clone(), None, sounds_of(g));
                         }
-                        if !nitro && !defaults.is_empty() {
+                        if !external && !defaults.is_empty() {
                             section(ui, "Discord", None, Some(SOUNDBOARD), defaults.iter().collect());
                         }
                         for (g, name, icon_url) in elsewhere {
                             section(ui, name, icon_url.clone(), None, sounds_of(g));
                         }
-                        if nitro && !defaults.is_empty() {
+                        if external && !defaults.is_empty() {
                             section(ui, "Discord", None, Some(SOUNDBOARD), defaults.iter().collect());
                         }
                         if loading {

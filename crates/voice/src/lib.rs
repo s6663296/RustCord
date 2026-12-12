@@ -201,7 +201,55 @@ pub struct VoiceHandle {
     shared: Arc<Shared>,
 }
 
+/// A clip follows the push-to-talk key independently of mic activity.
+pub fn clip_input_open() -> bool {
+    settings::call_threshold_db() != i16::MAX
+}
+
+#[derive(Default)]
+struct SoundClip(Mutex<std::vec::IntoIter<f32>>);
+
+impl SoundClip {
+    fn replace(&self, samples: Vec<f32>) {
+        *self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = samples.into_iter();
+    }
+
+    fn mix(&self, mic: &mut Option<Frame>, allowed: bool) {
+        let mut clip = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if clip.len() == 0 {
+            return;
+        }
+        if !allowed {
+            *clip = Vec::new().into_iter();
+            return;
+        }
+        let frame = mic.get_or_insert([0.0; 960]);
+        for (sample, effect) in frame.iter_mut().zip(clip.by_ref()) {
+            *sample = (*sample + effect).clamp(-1.0, 1.0);
+        }
+    }
+}
+
+#[test]
+fn sound_clip_mixes_without_opening_the_microphone() {
+    let clip = SoundClip::default();
+    clip.replace(vec![0.5; 961]);
+    let mut frame = None;
+    clip.mix(&mut frame, true);
+    assert_eq!(frame, Some([0.5; 960]));
+    frame = Some([0.75; 960]);
+    clip.mix(&mut frame, true);
+    let mixed = frame.unwrap();
+    assert_eq!((mixed[0], mixed[1]), (1.0, 0.75));
+    clip.replace(vec![0.5; 960]);
+    frame = None;
+    clip.mix(&mut frame, false);
+    clip.mix(&mut frame, true);
+    assert!(frame.is_none());
+}
+
 struct Shared {
+    clip: Arc<SoundClip>,
     /// Dropping the sender stops the media loop.
     controls: Mutex<Option<watch::Sender<Controls>>>,
     audio: Mutex<Option<audio::Audio>>,
@@ -235,6 +283,9 @@ impl Shared {
         };
         sender.send_modify(change);
         let current = *sender.borrow();
+        if current.muted || current.deafened {
+            self.clip.replace(Vec::new());
+        }
         if let Some(audio) = self.lock_audio().as_ref() {
             audio.set_controls(current.muted, current.deafened);
         }
@@ -280,6 +331,11 @@ impl VoiceHandle {
         self.disconnect();
         let url = transport::endpoint(&cfg.endpoint);
         Self::start(cfg, url, &rt, Arc::new(on_event), self.shared.streams.clone())
+    }
+
+    /// Replace this call's current effect with 48 kHz mono samples.
+    pub fn play_sound_clip(&self, samples: Vec<f32>) {
+        self.shared.clip.replace(samples);
     }
 
     /// Stop sending (the media loop sends trailing silence and `speaking: 0`).
@@ -348,6 +404,7 @@ impl VoiceHandle {
                 failure,
                 identity: crypto::Identity::generate(),
                 streams,
+                clip: Arc::default(),
                 camera: Mutex::new(camera_send),
                 feeds: Arc::default(),
             }
@@ -379,6 +436,7 @@ impl VoiceHandle {
                             credentials,
                             url,
                             capture,
+                            media_shared.clip.clone(),
                             playback,
                             control_receive,
                             move |status| {
@@ -1158,6 +1216,7 @@ mod tests {
             failure: OnceLock::new(),
             identity: crypto::Identity::generate(),
             streams: Arc::default(),
+            clip: Arc::default(),
             camera: Mutex::new(mpsc::channel().0),
             feeds: Arc::default(),
         };

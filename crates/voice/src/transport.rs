@@ -686,6 +686,7 @@ pub(crate) async fn run(
     credentials: Credentials,
     url: String,
     capture: Receiver<Frame>,
+    clip: Arc<crate::SoundClip>,
     playback: SyncSender<Frame>,
     mut controls: watch::Receiver<Controls>,
     emit: impl Fn(Status),
@@ -795,6 +796,7 @@ pub(crate) async fn run(
                 return Err(reason);
             }
             resume_attempts += 1;
+            clip.replace(Vec::new());
             resuming = true;
             ready_announced = false;
             waiting_announced = false;
@@ -1095,11 +1097,14 @@ pub(crate) async fn run(
                 capture_at = now;
                 capture_enabled = enabled;
                 capture_reset = false;
-                let latest = if waiting {
+                let mut latest = if waiting {
                     capture_pacer.preview(&capture)
                 } else {
                     capture_pacer.next(&capture, enabled && !control.muted && !control.deafened, stalled)
                 };
+                // Mix after voice activity detection so silence stays private.
+                clip.mix(&mut latest, enabled && !waiting && !control.muted && !control.deafened
+                    && crate::clip_input_open());
                 local_activity = if (enabled || waiting) && !control.muted && !control.deafened && !stalled {
                     let energy = latest.as_ref().map_or(0.0, |frame| frame.iter().filter(|s| s.is_finite()).map(|s| s * s).sum());
                     // The speaking indicator follows the send gate's sensitivity.
