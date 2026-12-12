@@ -44,6 +44,16 @@ pub fn stream_key(guild: Option<Id>, channel: Id, user: Id) -> String {
     }
 }
 
+// A watch timeout sends STREAM_DELETE. Never let it target our own broadcast,
+// even if the account data is temporarily unavailable.
+fn watch_key(guild: Option<Id>, channel: Id, streamer: Id, me: Option<Id>, own_key: Option<&str>) -> Option<String> {
+    if Some(streamer) == me {
+        return None;
+    }
+    let key = stream_key(guild, channel, streamer);
+    (own_key != Some(key.as_str())).then_some(key)
+}
+
 /// Discord's STREAM_DELETE reasons, said the way the official app says them.
 fn delete_reason(reason: Option<&str>) -> Option<&'static str> {
     Some(crate::i18n::tr(match reason? {
@@ -318,11 +328,14 @@ impl RustCord {
             self.toast(crate::i18n::tr("Join the voice channel to watch."), true);
             return;
         };
+        let me = self.store.me_id();
+        let Some(key) = watch_key(guild, channel, streamer, me, self.go_live.as_ref().map(|g| g.key.as_str())) else {
+            return;
+        };
         if self.watching.iter().any(|w| w.streamer == streamer) {
             self.focus_stream(Some(streamer));
             return;
         }
-        let me = self.store.me_id();
         let live = self.store.voice.get(&channel).map_or(0, |users| {
             users.iter().filter(|u| Some(**u) != me && self.store.voice_flags_in(channel, **u).streaming).count()
         });
@@ -336,7 +349,6 @@ impl RustCord {
             self.toast(crate::i18n::trf("You can watch up to {n} streams at once. Stop one first.", &[("n", &MAX_WATCHING)]), true);
             return;
         }
-        let key = stream_key(guild, channel, streamer);
         log::info!("watch: requesting {key}");
         self.backend.send(Command::StreamWatch(key.clone()));
         self.watching.push(Watching {
@@ -915,6 +927,10 @@ impl RustCord {
 
     /// "Watch Stream" from the channel list: joins the call first if needed.
     pub fn watch_from_list(&mut self, streamer: Id, channel: Id) {
+        if self.store.me_id() == Some(streamer) {
+            self.open_call_view_for(channel);
+            return;
+        }
         if self.voice.as_ref().is_some_and(|v| v.channel == channel && v.connected) {
             self.watch_stream(streamer);
         } else {
@@ -1013,7 +1029,13 @@ impl RustCord {
                         });
                     }
                     ui.add_space(10.0);
-                    let label = crate::i18n::tr(if watching { "Watching Stream" } else { "Watch Stream" });
+                    let label = crate::i18n::tr(if self.store.me_id() == Some(streamer) {
+                        "Show Call"
+                    } else if watching {
+                        "Watching Stream"
+                    } else {
+                        "Watch Stream"
+                    });
                     let b = ui.add_enabled(
                         !watching,
                         egui::Button::new(RichText::new(format!("{SCREEN}  {label}")).font(icon_font(14.0)).color(Color32::WHITE))
@@ -1298,6 +1320,14 @@ fn ids(v: &Value) -> Vec<Id> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn watching_never_targets_our_broadcast() {
+        let own = Some("guild:1:2:3");
+        assert_eq!(watch_key(Some(Id(1)), Id(2), Id(3), None, own), None);
+        assert_eq!(watch_key(None, Id(2), Id(3), Some(Id(3)), None), None);
+        assert_eq!(watch_key(Some(Id(1)), Id(2), Id(4), Some(Id(3)), own).as_deref(), Some("guild:1:2:4"));
+    }
 
     #[test]
     fn stream_qualities_follow_discords_nitro_and_boost_rules() {
