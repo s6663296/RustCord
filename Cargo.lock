@@ -5841,7 +5841,6 @@ dependencies = [
  "chrono",
  "directories",
  "discord",
- "ed25519-dalek",
  "eframe",
  "egui_extras",
  "embed-resource",

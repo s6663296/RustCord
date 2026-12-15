@@ -3610,48 +3610,6 @@ impl RustCord {
         ui.label(
             RichText::new(crate::i18n::tr("Unofficial and not endorsed by Discord. Third-party clients are against Discord's Terms of Service; use at your own risk.")).color(t.text_muted),
         );
-        divider(ui, t);
-        subheading(ui, t, "Updates");
-        let Some(updater) = &mut self.updater else {
-            note(ui, t, "This copy of RustCord wasn't installed with RustCordSetup, so it doesn't update itself. New versions are on GitHub.");
-            if secondary_button(ui, t, "Open Releases").clicked() {
-                ui.ctx().open_url(egui::OpenUrl::new_tab(crate::updater::RELEASES_PAGE));
-            }
-            return;
-        };
-        let desc = "New versions are downloaded in the background and installed for the next time RustCord starts. RustCord looks for them on GitHub a minute after it starts and every 6 hours.";
-        if let Some(on) = toggle_row(ui, t, "Update automatically", desc, updater.enabled()) {
-            updater.set_enabled(on);
-        }
-        let status = updater.status();
-        let ready = matches!(status, crate::updater::Status::Ready(_));
-        let (title, desc) = update_status(&status, updater.enabled());
-        if button_row(ui, t, &title, &desc, if ready { "Restart" } else { "Check for Updates" }, ButtonKind::Secondary) && !status.busy() {
-            if ready {
-                self.install_update(ui.ctx());
-            } else {
-                updater.check_now();
-            }
-        }
-    }
-}
-
-/// Settings → About's line about updates: (title, description).
-fn update_status(status: &crate::updater::Status, automatic: bool) -> (String, String) {
-    use crate::updater::Status;
-    let mb = |bytes: u64| bytes as f64 / (1024.0 * 1024.0);
-    match status {
-        Status::Idle if automatic => (concat!("RustCord ", env!("CARGO_PKG_VERSION")).into(), "Not checked for a newer version yet.".into()),
-        Status::Idle => (concat!("RustCord ", env!("CARGO_PKG_VERSION")).into(), "Automatic updates are off.".into()),
-        Status::Checking => ("Checking for updates\u{2026}".into(), String::new()),
-        Status::UpToDate(at) => {
-            let clock = if super::hour24() { at.format("%H:%M") } else { at.format("%-I:%M %p") };
-            ("RustCord is up to date".into(), crate::i18n::trf("Checked at {clock}.", &[("clock", &clock)]))
-        }
-        Status::Downloading { version, done, total } => (crate::i18n::trf("Downloading RustCord {version}\u{2026}", &[("version", version)]), crate::i18n::trf("{done} of {total} MB", &[("done", &format!("{:.1}", mb(*done))), ("total", &format!("{:.1}", mb(*total)))])),
-        Status::Installing(version) => (crate::i18n::trf("Installing RustCord {version}\u{2026}", &[("version", version)]), String::new()),
-        Status::Ready(version) => (crate::i18n::trf("RustCord {version} is ready", &[("version", version)]), "It's installed and starts the next time RustCord does. Restart to use it now.".into()),
-        Status::Failed(e) => ("Couldn't update".into(), format!("{e}.")),
     }
 }
 

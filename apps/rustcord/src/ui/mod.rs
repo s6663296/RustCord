@@ -57,7 +57,6 @@ pub mod leaving;
 pub mod spotify_player;
 pub mod app_directory;
 pub mod voice_notice;
-pub mod updates;
 
 use crate::app::{RustCord, Screen};
 use crate::style::{color_for, icon, icon_font, Theme};
@@ -163,24 +162,6 @@ impl RustCord {
                             }
                         }
                     }
-                }
-                // Discord's update button, green, left of them: clickable once
-                // the update is installed, greyed while it downloads.
-                let mut update = false;
-                if let Some(ready) = self.updater.as_ref().and_then(|u| u.title_bar_button()) {
-                    let r = Rect::from_center_size(pos2(x - 14.0, bar.center().y), vec2(28.0, 24.0));
-                    x -= 32.0;
-                    let b = ui.interact(r, egui::Id::new("title_update"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-                    if ready && b.hovered() {
-                        ui.painter().rect_filled(r, 4.0, t.bg_hover);
-                    }
-                    let green = updates::GREEN;
-                    ui.painter().text(r.center(), Align2::CENTER_CENTER, icon::DOWNLOAD, icon_font(15.0), if ready { green } else { green.gamma_multiply(0.5) });
-                    let b = b.on_hover_text(if ready { updates::READY } else { updates::DOWNLOADING });
-                    update = ready && b.on_hover_cursor(egui::CursorIcon::PointingHand).clicked();
-                }
-                if update {
-                    self.install_update(ctx);
                 }
                 // Back / forward, far left (on macOS after the traffic lights,
                 // which full screen hides).
@@ -400,7 +381,6 @@ impl RustCord {
         self.pins_popout(ctx);
         self.stranger_confirm_ui(ctx);
         self.message_too_long_ui(ctx);
-        self.update_confirm_ui(ctx);
         self.friend_nickname_ui(ctx);
         self.group_invite_ui(ctx);
         self.leave_group_ui(ctx);

@@ -43,7 +43,6 @@ mod store;
 mod style;
 mod system_fonts;
 mod ui;
-mod updater;
 mod video;
 mod window_frame;
 mod window_place;

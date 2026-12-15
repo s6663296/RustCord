@@ -497,10 +497,6 @@ pub struct RustCord {
     /// was when it went to the tray; written again on exit.
     window_file: Option<std::path::PathBuf>,
     window_place: Option<crate::window_place::Placement>,
-    /// Automatic updates (an installed copy on Windows only).
-    pub updater: Option<crate::updater::Updater>,
-    /// Discord's "Briefly leave voice?" before restarting into an update.
-    pub update_confirm: bool,
     /// Windows 11 corner rounding asked for (once the window exists).
     corners_rounded: bool,
     /// The window has Windows' own title bar and frame (see window_frame.rs).
@@ -841,8 +837,6 @@ impl RustCord {
             laid_out_at: None,
             window_file,
             window_place,
-            updater: crate::updater::Updater::start(&cc.egui_ctx),
-            update_confirm: false,
             corners_rounded: false,
             native_frame,
             frame_check,
@@ -1205,11 +1199,10 @@ impl RustCord {
     }
 
     /// Start a fresh RustCord and close this one (the new one takes over).
-    /// An installed copy starts the installed program: after an update, the
-    /// new version. A test window's stays a test window (`RUSTCORD_KEEP_OTHERS`
+    /// A test window's stays a test window (`RUSTCORD_KEEP_OTHERS`
     /// is passed on): it leaves the other RustCords and their settings alone.
     pub fn restart(&mut self, ctx: &egui::Context) {
-        if let Some(exe) = self.updater.as_ref().map(|u| u.exe()).or_else(|| std::env::current_exe().ok()) {
+        if let Ok(exe) = std::env::current_exe() {
             let args: Vec<String> = std::env::args().skip(1).collect();
             #[cfg(target_os = "linux")]
             let mut cmd = crate::linux::desktop_command(exe);
@@ -2477,11 +2470,6 @@ impl RustCord {
             // "Accept friend request?" about yourself; Accept sends nothing.
             "stranger-confirm" => {
                 self.stranger_confirm = self.store.me_id();
-                return;
-            }
-            // "Briefly leave voice?" before an update; confirming only shows a toast.
-            "update-confirm" => {
-                self.update_confirm = true;
                 return;
             }
             // The captcha dialog with hCaptcha's or Cloudflare Turnstile's public test
